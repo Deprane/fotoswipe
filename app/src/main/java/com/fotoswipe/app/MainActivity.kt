@@ -37,6 +37,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
@@ -112,9 +121,9 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-private val Bg = Color(0xFF0E0E12)
-private val CardBg = Color(0xFF1A1A22)
-private val Accent = Color(0xFFFF4D6D)
+private val Bg: Color get() = if (ThemeColors.amoled) Color.Black else Color(0xFF0E0E12)
+private val CardBg: Color get() = if (ThemeColors.amoled) Color(0xFF121216) else Color(0xFF1A1A22)
+private val Accent: Color get() = ThemeColors.accent
 private val KeepGreen = Color(0xFF2ECC71)
 private val DeleteRed = Color(0xFFFF4D4D)
 private val UndoYellow = Color(0xFFFFC107)
@@ -124,6 +133,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ThemeColors.load(this)
         // Coil con soporte para miniaturas de video
         Coil.setImageLoader(
             ImageLoader.Builder(this)
@@ -175,6 +185,7 @@ fun App(vm: PhotoViewModel = viewModel()) {
     DisposableEffect(lifecycleOwner, granted) {
         var first = true
         val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_PAUSE) vm.saveNow()
             if (e == Lifecycle.Event.ON_RESUME) {
                 if (!first && granted && vm.screen == Screen.Home) vm.load()
                 first = false
@@ -190,7 +201,7 @@ fun App(vm: PhotoViewModel = viewModel()) {
         } else when (vm.screen) {
             Screen.Home -> HomeScreen(vm)
             Screen.Swipe -> SwipeScreen(vm)
-            Screen.Trash -> TrashScreen(vm)
+            Screen.Trash -> TrashContent(vm, inTab = false)
         }
     }
 }
@@ -221,110 +232,202 @@ private fun PermissionScreen(onRequest: () -> Unit) {
     }
 }
 
-// ---------- Inicio con categorías ----------
+// ---------- Tema personalizable ----------
 
-private val CategoryGradients = listOf(
-    listOf(Color(0xFF2F6BFF), Color(0xFF6FB1FC)),   // Aleatorio
-    listOf(Color(0xFF7B2FF7), Color(0xFFC86DD7)),   // Fotos
-    listOf(Color(0xFFE52D27), Color(0xFFF09A57)),   // Videos
-    listOf(Color(0xFF11998E), Color(0xFF38EF7D)),   // Capturas
-)
+object ThemeColors {
+    val accents = listOf(
+        Color(0xFFFF4D6D), Color(0xFF7C4DFF), Color(0xFF2F80ED), Color(0xFF00BFA5),
+        Color(0xFFFFB300), Color(0xFFFF6D00), Color(0xFF66BB6A), Color(0xFFEC407A),
+    )
+    val palettes: List<Pair<String, List<Color>>> = listOf(
+        "Vivo" to listOf(
+            Color(0xFF5B8DEF), Color(0xFFE53935), Color(0xFF43D17A), Color(0xFFFFD600),
+            Color(0xFFF48FB1), Color(0xFF00897B), Color(0xFFFF7043), Color(0xFF7E57C2),
+        ),
+        "Pastel" to listOf(
+            Color(0xFFA0C4FF), Color(0xFFFFADAD), Color(0xFFCAFFBF), Color(0xFFFDFFB6),
+            Color(0xFFFFC6FF), Color(0xFF9BF6FF), Color(0xFFFFD6A5), Color(0xFFBDB2FF),
+        ),
+        "Neón" to listOf(
+            Color(0xFF00E5FF), Color(0xFFFF00A8), Color(0xFF39FF14), Color(0xFFFFE600),
+            Color(0xFF8A2BE2), Color(0xFFFF3131), Color(0xFF00FF9F), Color(0xFFFF8C00),
+        ),
+        "Atardecer" to listOf(
+            Color(0xFFFF6B6B), Color(0xFFFF8E53), Color(0xFFFFB347), Color(0xFFF9D423),
+            Color(0xFFE8505B), Color(0xFFC850C0), Color(0xFF4158D0), Color(0xFF2D3561),
+        ),
+        "Océano" to listOf(
+            Color(0xFF0077B6), Color(0xFF00B4D8), Color(0xFF48CAE4), Color(0xFF023E8A),
+            Color(0xFF90E0EF), Color(0xFF0096C7), Color(0xFF03045E), Color(0xFF00A6A6),
+        ),
+        "Grises" to listOf(
+            Color(0xFF2B2B33), Color(0xFF3A3A44), Color(0xFF4A4A55), Color(0xFF5A5A66),
+            Color(0xFF34343E), Color(0xFF44444F), Color(0xFF54545F), Color(0xFF64646F),
+        ),
+    )
+
+    var accentIndex by mutableIntStateOf(0)
+    var paletteIndex by mutableIntStateOf(0)
+    var amoled by mutableStateOf(false)
+
+    val accent: Color get() = accents[accentIndex]
+    val palette: List<Color> get() = palettes[paletteIndex].second
+
+    fun load(ctx: Context) {
+        val p = ctx.getSharedPreferences("fotoswipe", Context.MODE_PRIVATE)
+        accentIndex = p.getInt("accent", 0).coerceIn(accents.indices)
+        paletteIndex = p.getInt("palette", 0).coerceIn(palettes.indices)
+        amoled = p.getBoolean("amoled", false)
+    }
+
+    fun save(ctx: Context) {
+        ctx.getSharedPreferences("fotoswipe", Context.MODE_PRIVATE).edit()
+            .putInt("accent", accentIndex)
+            .putInt("palette", paletteIndex)
+            .putBoolean("amoled", amoled)
+            .apply()
+    }
+}
+
+private fun textOn(c: Color) = if (c.luminance() > 0.5f) Color.Black else Color.White
+
+// ---------- Inicio con pestañas ----------
+
 private val CategoryEmoji = listOf("🔀", "🖼️", "🎬", "📱")
-
-private val BandColors = listOf(
-    Color(0xFF5B8DEF), Color(0xFFE53935), Color(0xFF43D17A), Color(0xFFFFD600),
-    Color(0xFFF48FB1), Color(0xFF00897B), Color(0xFFFF7043), Color(0xFF7E57C2),
-    Color(0xFF26C6DA), Color(0xFF1E3A5F),
-)
+private val TabTitles = listOf("categorías", "por mes", "carpetas", "papelera", "ajustes")
 
 @Composable
 private fun HomeScreen(vm: PhotoViewModel) {
-    var tab by rememberSaveable { mutableStateOf(0) } // 0 = meses, 1 = carpetas
+    val tab = vm.homeTab
+    BackHandler(enabled = tab != 0) { vm.homeTab = 0 }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("FotoSwipe", fontSize = 32.sp, fontWeight = FontWeight.Black, color = Accent)
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("FotoSwipe", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Accent)
+                    Text(TabTitles[tab], fontSize = 36.sp, fontWeight = FontWeight.Black, color = Color.White)
+                }
                 if (vm.freedBytes > 0) {
-                    Text("Has liberado ${formatSize(vm.freedBytes)}", color = KeepGreen, fontSize = 13.sp)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("liberado", color = Muted, fontSize = 12.sp)
+                        Text(formatSize(vm.freedBytes), color = KeepGreen, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
-            if (vm.trash.isNotEmpty()) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(DeleteRed.copy(alpha = 0.18f))
-                        .clickable { vm.openTrash(Screen.Home) }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Delete, null, tint = DeleteRed, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("${vm.trash.size}", color = Color.White, fontWeight = FontWeight.Bold)
+
+            if (vm.loading) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Accent)
+                }
+            } else {
+                val summary = vm.summary
+                when (tab) {
+                    0 -> CategoriesPage(summary.categories) { vm.open(it) }
+                    1 -> GroupList(summary.months, titleSize = 44) { vm.open(it) }
+                    2 -> GroupList(summary.folders, titleSize = 28) { vm.open(it) }
+                    3 -> TrashContent(vm, inTab = true)
+                    else -> SettingsPage()
                 }
             }
         }
 
-        if (vm.loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Accent)
-            }
-            return@Column
-        }
+        BottomBar(
+            selected = tab,
+            trashCount = vm.trash.size,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp),
+        ) { vm.homeTab = it }
+    }
+}
 
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            itemsIndexed(vm.categories, key = { _, g -> "cat-${g.filter.title}" }) { i, g ->
-                Band(
-                    group = g,
-                    brush = Brush.horizontalGradient(CategoryGradients[i]),
-                    textColor = Color.White,
-                    emoji = CategoryEmoji[i],
-                    titleSize = 40,
-                    lowercase = true,
-                ) { vm.open(g.filter) }
-            }
-
-            item(key = "tabs") {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TabPill("Por mes", tab == 0) { tab = 0 }
-                    TabPill("Por carpeta", tab == 1) { tab = 1 }
+@Composable
+private fun BottomBar(selected: Int, trashCount: Int, modifier: Modifier, onSelect: (Int) -> Unit) {
+    val icons = listOf(
+        Icons.Default.Home, Icons.Default.DateRange, Icons.AutoMirrored.Filled.List,
+        Icons.Default.Delete, Icons.Default.Settings,
+    )
+    Row(
+        modifier
+            .shadow(16.dp, RoundedCornerShape(50))
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xFF26262F))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        icons.forEachIndexed { i, icon ->
+            val sel = i == selected
+            Box(
+                Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(if (sel) Accent else Color.Transparent)
+                    .clickable { onSelect(i) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, TabTitles[i], tint = if (sel) textOn(Accent) else Muted)
+                if (i == 3 && trashCount > 0) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(DeleteRed)
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            if (trashCount > 99) "99+" else "$trashCount",
+                            color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
-            }
-
-            val groups = if (tab == 0) vm.months else vm.folders
-            itemsIndexed(groups, key = { _, g -> "${tab}-${g.filter.title}" }) { i, g ->
-                val c = BandColors[i % BandColors.size]
-                Band(
-                    group = g,
-                    brush = Brush.horizontalGradient(listOf(c, c)),
-                    textColor = if (c.luminance() > 0.5f) Color.Black else Color.White,
-                    emoji = null,
-                    titleSize = if (tab == 0) 44 else 28,
-                    lowercase = false,
-                ) { vm.open(g.filter) }
             }
         }
     }
 }
 
+private const val BAR_SPACE = 96 // espacio que ocupa la barra inferior
+
 @Composable
-private fun TabPill(text: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        text,
-        color = if (selected) Color.Black else Color.White,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) Color.White else CardBg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-    )
+private fun CategoriesPage(groups: List<Group>, onOpen: (Filter) -> Unit) {
+    val palette = ThemeColors.palette
+    Column(Modifier.fillMaxSize().padding(bottom = BAR_SPACE.dp)) {
+        groups.forEachIndexed { i, g ->
+            val c = palette[i % palette.size]
+            Band(
+                group = g,
+                brush = Brush.horizontalGradient(listOf(c, lerp(c, Color.White, 0.3f))),
+                textColor = textOn(c),
+                emoji = CategoryEmoji[i],
+                titleSize = 44,
+                lowercase = true,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            ) { onOpen(g.filter) }
+        }
+    }
+}
+
+@Composable
+private fun GroupList(groups: List<Group>, titleSize: Int, onOpen: (Filter) -> Unit) {
+    val palette = ThemeColors.palette
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = (BAR_SPACE + 16).dp)) {
+        itemsIndexed(groups, key = { _, g -> g.filter.title }) { i, g ->
+            val c = palette[i % palette.size]
+            Band(
+                group = g,
+                brush = SolidColor(c),
+                textColor = textOn(c),
+                emoji = null,
+                titleSize = titleSize,
+                lowercase = false,
+            ) { onOpen(g.filter) }
+        }
+    }
 }
 
 @Composable
@@ -335,13 +438,12 @@ private fun Band(
     emoji: String?,
     titleSize: Int,
     lowercase: Boolean,
+    modifier: Modifier = Modifier.fillMaxWidth().height(100.dp),
     onClick: () -> Unit,
 ) {
     val done = group.pending == 0 && group.total > 0
     Box(
-        Modifier
-            .fillMaxWidth()
-            .height(108.dp)
+        modifier
             .background(brush)
             .clickable(enabled = group.total > 0, onClick = onClick)
             .padding(horizontal = 24.dp),
@@ -358,8 +460,8 @@ private fun Band(
             Text(
                 when {
                     group.total == 0 -> "Vacío"
-                    done -> "✓ Todo revisado · ${group.total} elementos"
-                    else -> "${group.pending} por revisar · ${formatSize(group.pendingBytes)}"
+                    done -> "✓ Todo revisado · ${formatCount(group.total)} elementos"
+                    else -> "${formatCount(group.pending)} por revisar · ${formatSize(group.pendingBytes)}"
                 },
                 color = textColor.copy(alpha = 0.85f),
                 fontSize = 14.sp,
@@ -369,7 +471,6 @@ private fun Band(
         if (emoji != null) {
             Text(emoji, fontSize = 30.sp, modifier = Modifier.align(Alignment.CenterEnd))
         }
-        // Barra de progreso: cuánto llevas revisado
         if (group.total > 0) {
             val progress = 1f - group.pending.toFloat() / group.total
             Box(
@@ -383,6 +484,95 @@ private fun Band(
             )
         }
     }
+}
+
+// ---------- Ajustes ----------
+
+@Composable
+private fun SettingsPage() {
+    val ctx = LocalContext.current
+    fun changed() = ThemeColors.save(ctx)
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = (BAR_SPACE + 16).dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { SectionTitle("Color principal") }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ThemeColors.accents.chunked(4).forEachIndexed { row, colors ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        colors.forEachIndexed { col, c ->
+                            val idx = row * 4 + col
+                            val sel = idx == ThemeColors.accentIndex
+                            Box(
+                                Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(c)
+                                    .border(if (sel) 4.dp else 0.dp, Color.White, CircleShape)
+                                    .clickable { ThemeColors.accentIndex = idx; changed() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (sel) Icon(Icons.Default.Check, null, tint = textOn(c))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { SectionTitle("Colores de las bandas") }
+        itemsIndexed(ThemeColors.palettes) { i, (name, colors) ->
+            val sel = i == ThemeColors.paletteIndex
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CardBg)
+                    .border(if (sel) 3.dp else 0.dp, Accent, RoundedCornerShape(16.dp))
+                    .clickable { ThemeColors.paletteIndex = i; changed() }
+                    .padding(14.dp),
+            ) {
+                Text(name, color = Color.White, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(8.dp))) {
+                    colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(c)) }
+                }
+            }
+        }
+
+        item { SectionTitle("Fondo") }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TabPill("Oscuro", !ThemeColors.amoled) { ThemeColors.amoled = false; changed() }
+                TabPill("Negro (AMOLED)", ThemeColors.amoled) { ThemeColors.amoled = true; changed() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 12.dp),
+    )
+}
+
+@Composable
+private fun TabPill(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text,
+        color = if (selected) Color.Black else Color.White,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Color.White else CardBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+    )
 }
 
 // ---------- Pantalla de deslizar ----------
@@ -426,7 +616,7 @@ private fun SwipeScreen(vm: PhotoViewModel) {
                 fontSize = 22.sp, fontWeight = FontWeight.Black, color = Color.White,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
-            Text("${vm.queue.size} por revisar", color = Muted, fontSize = 14.sp)
+            Text("${formatCount(vm.queue.size)} por revisar", color = Muted, fontSize = 14.sp)
         }
 
         if (vm.trash.isNotEmpty()) {
@@ -634,7 +824,7 @@ private fun EmptyState(vm: PhotoViewModel) {
         Text("🎉", fontSize = 64.sp)
         Spacer(Modifier.height(12.dp))
         Text(
-            "¡Terminaste ${vm.filter.title}!",
+            "¡Terminaste ${vm.filter.title.lowercase()}!",
             color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(20.dp))
@@ -659,31 +849,35 @@ private fun EmptyState(vm: PhotoViewModel) {
 // ---------- Papelera ----------
 
 @Composable
-private fun TrashScreen(vm: PhotoViewModel) {
+private fun TrashContent(vm: PhotoViewModel, inTab: Boolean) {
     val goBack = { vm.screen = vm.trashReturn }
-    BackHandler(onBack = goBack)
+    if (!inTab) BackHandler(onBack = goBack)
     val ctx = LocalContext.current
     val deleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             vm.onDeleted()
-            goBack()
+            if (!inTab) goBack()
         }
     }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = goBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = Color.White)
-            }
-            Column {
+    val outer = if (inTab) Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = BAR_SPACE.dp)
+    else Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)
+    Column(outer) {
+        if (!inTab) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = goBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = Color.White)
+                }
                 Text("Papelera", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("${vm.trash.size} elementos · ${formatSize(vm.trashBytes)}", color = Muted, fontSize = 14.sp)
             }
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(8.dp))
-        Text("Toca una foto para rescatarla.", color = Muted, fontSize = 13.sp)
+        Text(
+            "${vm.trash.size} elementos · ${formatSize(vm.trashBytes)} · toca una para rescatarla",
+            color = Muted, fontSize = 13.sp,
+        )
         Spacer(Modifier.height(12.dp))
 
         if (vm.trash.isEmpty()) {
@@ -746,6 +940,8 @@ private fun formatSize(bytes: Long): String = when {
     bytes >= 1L shl 20 -> String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
     else -> "${bytes / 1024} KB"
 }
+
+private fun formatCount(n: Int): String = String.format(Locale.US, "%,d", n)
 
 private fun formatDuration(ms: Long): String {
     val s = ms / 1000

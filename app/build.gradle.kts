@@ -14,15 +14,31 @@ android {
         applicationId = "com.fotoswipe.app"
         minSdk = 30          // Android 11+: permite borrar fotos con el diálogo del sistema
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
+    }
+
+    signingConfigs {
+        create("fotoswipe") {
+            storeFile = file("fotoswipe.jks")
+            storePassword = "fotoswipe"
+            keyAlias = "fotoswipe"
+            keyPassword = "fotoswipe"
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            // Versión optimizada: R8 quita código sin usar y reduce el APK
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("fotoswipe")
         }
+    }
+
+    packaging {
+        resources.excludes += setOf("META-INF/*.version", "META-INF/**/LICENSE*", "kotlin/**", "DebugProbesKt.bin")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
