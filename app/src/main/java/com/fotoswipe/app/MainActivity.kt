@@ -3,6 +3,7 @@ package com.fotoswipe.app
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -23,12 +24,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,9 +40,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,6 +52,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -74,12 +82,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,8 +97,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.Coil
+import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -109,16 +124,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Coil con soporte para miniaturas de video
+        Coil.setImageLoader(
+            ImageLoader.Builder(this)
+                .components { add(VideoFrameDecoder.Factory()) }
+                .crossfade(true)
+                .build()
+        )
         setContent {
             MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Accent,
-                    background = Bg,
-                    surface = CardBg,
-                )
-            ) {
-                App()
-            }
+                colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = CardBg)
+            ) { App() }
         }
     }
 }
@@ -128,9 +144,13 @@ class MainActivity : ComponentActivity() {
 private fun requiredPermissions(): Array<String> = when {
     Build.VERSION.SDK_INT >= 34 -> arrayOf(
         Manifest.permission.READ_MEDIA_IMAGES,
+        Manifest.permission.READ_MEDIA_VIDEO,
         Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
     )
-    Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+    Build.VERSION.SDK_INT >= 33 -> arrayOf(
+        Manifest.permission.READ_MEDIA_IMAGES,
+        Manifest.permission.READ_MEDIA_VIDEO,
+    )
     else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 }
 
@@ -150,13 +170,27 @@ fun App(vm: PhotoViewModel = viewModel()) {
 
     LaunchedEffect(granted) { if (granted) vm.load() }
 
+    // Recarga al volver a la app (por si tomaste fotos nuevas)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, granted) {
+        var first = true
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                if (!first && granted && vm.screen == Screen.Home) vm.load()
+                first = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
     Surface(Modifier.fillMaxSize(), color = Bg) {
         if (!granted) {
             PermissionScreen { permLauncher.launch(requiredPermissions()) }
-        } else {
-            var showTrash by rememberSaveable { mutableStateOf(false) }
-            if (showTrash) TrashScreen(vm) { showTrash = false }
-            else SwipeScreen(vm) { showTrash = true }
+        } else when (vm.screen) {
+            Screen.Home -> HomeScreen(vm)
+            Screen.Swipe -> SwipeScreen(vm)
+            Screen.Trash -> TrashScreen(vm)
         }
     }
 }
@@ -181,19 +215,182 @@ private fun PermissionScreen(onRequest: () -> Unit) {
             onClick = onRequest,
             colors = ButtonDefaults.buttonColors(containerColor = Accent),
             modifier = Modifier.fillMaxWidth().height(56.dp),
-        ) { Text("Dar acceso a mis fotos", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("Dar acceso a mis fotos y videos", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
         Spacer(Modifier.height(12.dp))
-        Text(
-            "Nada se borra sin tu confirmación final.",
-            color = Muted, fontSize = 13.sp,
-        )
+        Text("Nada se borra sin tu confirmación final.", color = Muted, fontSize = 13.sp)
+    }
+}
+
+// ---------- Inicio con categorías ----------
+
+private val CategoryGradients = listOf(
+    listOf(Color(0xFF2F6BFF), Color(0xFF6FB1FC)),   // Aleatorio
+    listOf(Color(0xFF7B2FF7), Color(0xFFC86DD7)),   // Fotos
+    listOf(Color(0xFFE52D27), Color(0xFFF09A57)),   // Videos
+    listOf(Color(0xFF11998E), Color(0xFF38EF7D)),   // Capturas
+)
+private val CategoryEmoji = listOf("🔀", "🖼️", "🎬", "📱")
+
+private val BandColors = listOf(
+    Color(0xFF5B8DEF), Color(0xFFE53935), Color(0xFF43D17A), Color(0xFFFFD600),
+    Color(0xFFF48FB1), Color(0xFF00897B), Color(0xFFFF7043), Color(0xFF7E57C2),
+    Color(0xFF26C6DA), Color(0xFF1E3A5F),
+)
+
+@Composable
+private fun HomeScreen(vm: PhotoViewModel) {
+    var tab by rememberSaveable { mutableStateOf(0) } // 0 = meses, 1 = carpetas
+
+    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("FotoSwipe", fontSize = 32.sp, fontWeight = FontWeight.Black, color = Accent)
+                if (vm.freedBytes > 0) {
+                    Text("Has liberado ${formatSize(vm.freedBytes)}", color = KeepGreen, fontSize = 13.sp)
+                }
+            }
+            if (vm.trash.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(DeleteRed.copy(alpha = 0.18f))
+                        .clickable { vm.openTrash(Screen.Home) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Delete, null, tint = DeleteRed, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("${vm.trash.size}", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (vm.loading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Accent)
+            }
+            return@Column
+        }
+
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            itemsIndexed(vm.categories, key = { _, g -> "cat-${g.filter.title}" }) { i, g ->
+                Band(
+                    group = g,
+                    brush = Brush.horizontalGradient(CategoryGradients[i]),
+                    textColor = Color.White,
+                    emoji = CategoryEmoji[i],
+                    titleSize = 40,
+                    lowercase = true,
+                ) { vm.open(g.filter) }
+            }
+
+            item(key = "tabs") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TabPill("Por mes", tab == 0) { tab = 0 }
+                    TabPill("Por carpeta", tab == 1) { tab = 1 }
+                }
+            }
+
+            val groups = if (tab == 0) vm.months else vm.folders
+            itemsIndexed(groups, key = { _, g -> "${tab}-${g.filter.title}" }) { i, g ->
+                val c = BandColors[i % BandColors.size]
+                Band(
+                    group = g,
+                    brush = Brush.horizontalGradient(listOf(c, c)),
+                    textColor = if (c.luminance() > 0.5f) Color.Black else Color.White,
+                    emoji = null,
+                    titleSize = if (tab == 0) 44 else 28,
+                    lowercase = false,
+                ) { vm.open(g.filter) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabPill(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text,
+        color = if (selected) Color.Black else Color.White,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Color.White else CardBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+    )
+}
+
+@Composable
+private fun Band(
+    group: Group,
+    brush: Brush,
+    textColor: Color,
+    emoji: String?,
+    titleSize: Int,
+    lowercase: Boolean,
+    onClick: () -> Unit,
+) {
+    val done = group.pending == 0 && group.total > 0
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(108.dp)
+            .background(brush)
+            .clickable(enabled = group.total > 0, onClick = onClick)
+            .padding(horizontal = 24.dp),
+    ) {
+        Column(Modifier.align(Alignment.CenterStart).padding(end = if (emoji != null) 48.dp else 0.dp)) {
+            Text(
+                if (lowercase) group.filter.title.lowercase() else group.filter.title.uppercase(),
+                color = textColor,
+                fontSize = titleSize.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                when {
+                    group.total == 0 -> "Vacío"
+                    done -> "✓ Todo revisado · ${group.total} elementos"
+                    else -> "${group.pending} por revisar · ${formatSize(group.pendingBytes)}"
+                },
+                color = textColor.copy(alpha = 0.85f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (emoji != null) {
+            Text(emoji, fontSize = 30.sp, modifier = Modifier.align(Alignment.CenterEnd))
+        }
+        // Barra de progreso: cuánto llevas revisado
+        if (group.total > 0) {
+            val progress = 1f - group.pending.toFloat() / group.total
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(bottom = 8.dp)
+                    .fillMaxWidth(progress)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(textColor.copy(alpha = 0.6f))
+            )
+        }
     }
 }
 
 // ---------- Pantalla de deslizar ----------
 
 @Composable
-private fun SwipeScreen(vm: PhotoViewModel, onOpenTrash: () -> Unit) {
+private fun SwipeScreen(vm: PhotoViewModel) {
+    BackHandler { vm.screen = Screen.Home }
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val screenW = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
@@ -220,17 +417,18 @@ private fun SwipeScreen(vm: PhotoViewModel, onOpenTrash: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 16.dp)) {
-        // Barra superior
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("FotoSwipe", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Accent)
-            Spacer(Modifier.weight(1f))
-            Column(horizontalAlignment = Alignment.End) {
-                if (!vm.loading) Text("${vm.queue.size} por revisar", color = Color.White, fontSize = 14.sp)
-                if (vm.freedBytes > 0) Text("Liberado: ${formatSize(vm.freedBytes)}", color = KeepGreen, fontSize = 12.sp)
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.screen = Screen.Home }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = Color.White)
             }
+            Text(
+                vm.filter.title,
+                fontSize = 22.sp, fontWeight = FontWeight.Black, color = Color.White,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            Text("${vm.queue.size} por revisar", color = Muted, fontSize = 14.sp)
         }
 
-        // Aviso de papelera
         if (vm.trash.isNotEmpty()) {
             Row(
                 Modifier
@@ -238,7 +436,7 @@ private fun SwipeScreen(vm: PhotoViewModel, onOpenTrash: () -> Unit) {
                     .padding(bottom = 10.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(DeleteRed.copy(alpha = 0.15f))
-                    .clickable(onClick = onOpenTrash)
+                    .clickable { vm.openTrash(Screen.Swipe) }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -252,65 +450,64 @@ private fun SwipeScreen(vm: PhotoViewModel, onOpenTrash: () -> Unit) {
             }
         }
 
-        // Pila de cartas
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            when {
-                vm.loading -> CircularProgressIndicator(color = Accent)
-                top == null -> EmptyState(vm, onOpenTrash)
-                else -> {
-                    val next = vm.queue.getOrNull(1)
-                    if (next != null) key(next.id) {
-                        PhotoCard(
-                            photo = next,
-                            modifier = Modifier.graphicsLayer {
-                                val p = (abs(offset.value.x) / threshold).coerceIn(0f, 1f)
-                                val s = 0.92f + 0.08f * p
-                                scaleX = s; scaleY = s
-                            },
-                        )
-                    }
-                    key(top.id) {
-                        PhotoCard(
-                            photo = top,
-                            dragX = { offset.value.x },
-                            threshold = threshold,
-                            modifier = Modifier
-                                .graphicsLayer {
-                                    translationX = offset.value.x
-                                    translationY = offset.value.y
-                                    rotationZ = offset.value.x / 30f
-                                }
-                                .pointerInput(top.id) {
-                                    detectDragGestures(
-                                        onDragEnd = {
-                                            if (busy) return@detectDragGestures
-                                            val x = offset.value.x
-                                            when {
-                                                x < -threshold -> fling(delete = true)
-                                                x > threshold -> fling(delete = false)
-                                                else -> scope.launch {
-                                                    offset.animateTo(
-                                                        Offset.Zero,
-                                                        spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
-                                                    )
-                                                }
+            if (top == null) {
+                EmptyState(vm)
+            } else {
+                val next = vm.queue.getOrNull(1)
+                if (next != null) key(next.id) {
+                    PhotoCard(
+                        photo = next,
+                        modifier = Modifier.graphicsLayer {
+                            val p = (abs(offset.value.x) / threshold).coerceIn(0f, 1f)
+                            val s = 0.92f + 0.08f * p
+                            scaleX = s; scaleY = s
+                        },
+                    )
+                }
+                key(top.id) {
+                    PhotoCard(
+                        photo = top,
+                        dragX = { offset.value.x },
+                        threshold = threshold,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                translationX = offset.value.x
+                                translationY = offset.value.y
+                                rotationZ = offset.value.x / 30f
+                            }
+                            .pointerInput(top.id) {
+                                detectTapGestures(onTap = { openExternal(ctx, top) })
+                            }
+                            .pointerInput(top.id) {
+                                detectDragGestures(
+                                    onDragEnd = {
+                                        if (busy) return@detectDragGestures
+                                        val x = offset.value.x
+                                        when {
+                                            x < -threshold -> fling(delete = true)
+                                            x > threshold -> fling(delete = false)
+                                            else -> scope.launch {
+                                                offset.animateTo(
+                                                    Offset.Zero,
+                                                    spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+                                                )
                                             }
-                                        },
-                                        onDragCancel = { if (!busy) scope.launch { offset.animateTo(Offset.Zero) } },
-                                        onDrag = { change, amount ->
-                                            if (busy) return@detectDragGestures
-                                            change.consume()
-                                            scope.launch { offset.snapTo(offset.value + amount) }
-                                        },
-                                    )
-                                },
-                        )
-                    }
+                                        }
+                                    },
+                                    onDragCancel = { if (!busy) scope.launch { offset.animateTo(Offset.Zero) } },
+                                    onDrag = { change, amount ->
+                                        if (busy) return@detectDragGestures
+                                        change.consume()
+                                        scope.launch { offset.snapTo(offset.value + amount) }
+                                    },
+                                )
+                            },
+                    )
                 }
             }
         }
 
-        // Botones
         Row(
             Modifier.fillMaxWidth().padding(vertical = 18.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -319,9 +516,18 @@ private fun SwipeScreen(vm: PhotoViewModel, onOpenTrash: () -> Unit) {
             RoundButton(Icons.Default.Refresh, "Deshacer", 52.dp, UndoYellow, vm.canUndo && !busy) { vm.undo() }
             RoundButton(Icons.Default.Close, "Borrar", 72.dp, DeleteRed, top != null) { fling(delete = true) }
             RoundButton(Icons.Default.Favorite, "Conservar", 72.dp, KeepGreen, top != null) { fling(delete = false) }
-            RoundButton(Icons.Default.Delete, "Papelera", 52.dp, Color.White, vm.trash.isNotEmpty(), onOpenTrash)
+            RoundButton(Icons.Default.Delete, "Papelera", 52.dp, Color.White, vm.trash.isNotEmpty()) {
+                vm.openTrash(Screen.Swipe)
+            }
         }
     }
+}
+
+private fun openExternal(ctx: Context, p: Photo) {
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(p.uri, p.mime)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { ctx.startActivity(intent) }
 }
 
 @Composable
@@ -344,6 +550,18 @@ private fun PhotoCard(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
+        if (photo.isVideo) {
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.PlayArrow, "Reproducir", tint = Color.White, modifier = Modifier.size(44.dp))
+            }
+        }
         Box(
             Modifier
                 .align(Alignment.BottomStart)
@@ -353,11 +571,13 @@ private fun PhotoCard(
         ) {
             Column {
                 Text(formatDate(photo.dateTaken), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                val extra = if (photo.isVideo) "🎬 ${formatDuration(photo.durationMs)} · " else ""
                 Text(
-                    "${formatSize(photo.size)} · ${photo.name}",
+                    "$extra${formatSize(photo.size)} · ${photo.bucket}",
                     color = Color.White.copy(alpha = 0.75f), fontSize = 14.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                Text("Toca para ver en grande", color = Color.White.copy(alpha = 0.45f), fontSize = 12.sp)
             }
         }
         val x = dragX()
@@ -409,32 +629,29 @@ private fun RoundButton(
 }
 
 @Composable
-private fun EmptyState(vm: PhotoViewModel, onOpenTrash: () -> Unit) {
+private fun EmptyState(vm: PhotoViewModel) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-        Text(if (vm.trash.isEmpty()) "🎉" else "🗑️", fontSize = 64.sp)
+        Text("🎉", fontSize = 64.sp)
         Spacer(Modifier.height(12.dp))
         Text(
-            "¡Revisaste todas tus fotos!",
+            "¡Terminaste ${vm.filter.title}!",
             color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(20.dp))
         if (vm.trash.isNotEmpty()) {
-            Text(
-                "Tienes ${vm.trash.size} fotos esperando ser borradas (${formatSize(vm.trashBytes)}).",
-                color = Muted, textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(20.dp))
-            Button(onClick = onOpenTrash, colors = ButtonDefaults.buttonColors(containerColor = DeleteRed)) {
-                Text("Revisar papelera")
-            }
-        } else {
-            if (vm.freedBytes > 0) {
-                Text("Has liberado ${formatSize(vm.freedBytes)} en total.", color = KeepGreen)
-            }
-            Spacer(Modifier.height(20.dp))
-            TextButton(onClick = { vm.resetKept() }) {
-                Text("Volver a revisar las que conservé", color = Accent)
-            }
+            Button(
+                onClick = { vm.openTrash(Screen.Swipe) },
+                colors = ButtonDefaults.buttonColors(containerColor = DeleteRed),
+            ) { Text("Revisar papelera (${vm.trash.size})") }
+            Spacer(Modifier.height(8.dp))
+        }
+        Button(
+            onClick = { vm.screen = Screen.Home },
+            colors = ButtonDefaults.buttonColors(containerColor = CardBg),
+        ) { Text("Elegir otra categoría", color = Color.White) }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = { vm.resetCurrent() }) {
+            Text("Volver a revisar esta categoría", color = Accent)
         }
     }
 }
@@ -442,26 +659,27 @@ private fun EmptyState(vm: PhotoViewModel, onOpenTrash: () -> Unit) {
 // ---------- Papelera ----------
 
 @Composable
-private fun TrashScreen(vm: PhotoViewModel, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
+private fun TrashScreen(vm: PhotoViewModel) {
+    val goBack = { vm.screen = vm.trashReturn }
+    BackHandler(onBack = goBack)
     val ctx = LocalContext.current
     val deleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             vm.onDeleted()
-            onBack()
+            goBack()
         }
     }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = goBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = Color.White)
             }
             Column {
                 Text("Papelera", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("${vm.trash.size} fotos · ${formatSize(vm.trashBytes)}", color = Muted, fontSize = 14.sp)
+                Text("${vm.trash.size} elementos · ${formatSize(vm.trashBytes)}", color = Muted, fontSize = 14.sp)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -480,16 +698,26 @@ private fun TrashScreen(vm: PhotoViewModel, onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(vm.trash, key = { it.id }) { photo ->
-                    AsyncImage(
-                        model = ImageRequest.Builder(ctx).data(photo.uri).crossfade(true).build(),
-                        contentDescription = photo.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
+                    Box(
+                        Modifier
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(8.dp))
                             .background(CardBg)
-                            .clickable { vm.restore(photo) },
-                    )
+                            .clickable { vm.restore(photo) }
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(ctx).data(photo.uri).crossfade(true).build(),
+                            contentDescription = photo.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (photo.isVideo) {
+                            Icon(
+                                Icons.Default.PlayArrow, null, tint = Color.White,
+                                modifier = Modifier.align(Alignment.Center).size(32.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -506,7 +734,7 @@ private fun TrashScreen(vm: PhotoViewModel, onBack: () -> Unit) {
         ) {
             Icon(Icons.Default.Delete, null)
             Spacer(Modifier.width(8.dp))
-            Text("Borrar ${vm.trash.size} fotos", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("Borrar ${vm.trash.size} elementos", fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -517,6 +745,11 @@ private fun formatSize(bytes: Long): String = when {
     bytes >= 1L shl 30 -> String.format(Locale.US, "%.1f GB", bytes / 1073741824.0)
     bytes >= 1L shl 20 -> String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
     else -> "${bytes / 1024} KB"
+}
+
+private fun formatDuration(ms: Long): String {
+    val s = ms / 1000
+    return "%d:%02d".format(s / 60, s % 60)
 }
 
 private val dateFormat = SimpleDateFormat("d 'de' MMMM 'de' yyyy", Locale.forLanguageTag("es"))
