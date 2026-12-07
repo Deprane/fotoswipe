@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- carta trasera inclinada -->
+    <path android:fillColor="#66FFFFFF"
+        android:pathData="M40,28 h34 a5,5 0 0 1 5,5 v38 a5,5 0 0 1 -5,5 h-34 a5,5 0 0 1 -5,-5 v-38 a5,5 0 0 1 5,-5 z" />
+    <!-- carta frontal -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M34,32 h34 a5,5 0 0 1 5,5 v38 a5,5 0 0 1 -5,5 h-34 a5,5 0 0 1 -5,-5 v-38 a5,5 0 0 1 5,-5 z" />
+    <!-- X -->
+    <path android:strokeColor="#FFFF4D6D" android:strokeWidth="5" android:strokeLineCap="round"
+        android:pathData="M43,47 L59,63 M59,47 L43,63" />
+</vector>
